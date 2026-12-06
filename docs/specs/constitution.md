@@ -1,4 +1,4 @@
-# Forge — Core Invariants and Discipline (V2a v31)
+# Forge — Core Invariants and Discipline (V2a v32)
 
 ## Mission
 
@@ -987,6 +987,8 @@ grammar productions). The constitutional invariants of the grammar:
   position), calls (`Call [[y]] with k=v.`), returns (`Return expr.`),
   printing (`Print expr.` — v29, see below), control flow (`If cond`,
   `Otherwise`, `For each ... In ...`, `Repeat N times`).
+
+*Domain Recipe languages and how a Recipe is built (v32 clarification, 2026-12-05, driver-approved).* A domain's Recipe language may be a variant of E-- with its own parser (the music Recipe is read by forge-client-obsidian's TypeScript grammar, never by the e-- compiler), provided it keeps E--'s determinism contract (`~/projects/e--/docs/spec.md` §1.1 and §1.2): code, never a model, decides the structure of every line, and a model is called only at transpile time. A Recipe is built group by group, one group of Recipe lines per Description line, and the last group can be popped with its line; a Description line written in the Recipe language's own syntax has its group produced by code, without a model.
 
 **`Print expr.` (v29 amendment, 2026-09-13, driver-approved).** A
 first-class statement keyword, transpiling to `print(expr)`. Added to
