@@ -3602,6 +3602,107 @@ def _accent_mask_check_int(name, value):
     raise ValueError(f"accent_mask: {name} must be an int velocity 1-127, got {value!r}")
 
 
+_LANE_THIRDS = {"": (4, 7), "m": (3, 7), "dim": (3, 6), "aug": (4, 8)}
+
+
+def _lane_chord_pitches(name):
+  """The three pitches of a chord name of a lane (Gb, F#m, Bdim or B°, Caug or C+), the root in octave 4, spelled in thirds; None when it is not such a name."""
+  if not isinstance(name, str):
+    return None
+  plain = name.replace("♯", "#").replace("♭", "b").replace("°", "dim").replace("+", "aug")
+  found = re.fullmatch(r"([A-G])(##|bb|#|b|)(m|dim|aug|)", plain)
+  if found is None:
+    return None
+  letters, naturals = "CDEFGAB", (0, 2, 4, 5, 7, 9, 11)
+  first = letters.index(found[1])
+  root = naturals[first] + found[2].count("#") - found[2].count("b")
+  out = []
+  for i, up in enumerate((0, *_LANE_THIRDS[found[3]])):
+    octave, letter = divmod(first + 2 * i, 7)
+    sign = root + up - naturals[letter] - 12 * octave
+    out.append(letters[letter] + ("#" * sign if sign > 0 else "-" * -sign) + str(4 + octave))
+  return out
+
+
+def chord_lane_to_stream(data, drums=None, n=1):
+  """2026-12-24-1272: a chord lane on a piano, over one drum bar, as one Score at the lane's tempo.
+
+  `data` is the JSON a chord lane holds:
+    tempo_bpm   quarter-note BPM, a positive whole number
+    chords      [{"chord": "F#m", "beats": 4}, ...]: a triad name (Gb, F#m, Bdim or B°, Caug or C+) and its length in quarter notes
+    kind, key   "chord_lane", and the key the lane was written in; the key is not used, the names say it all
+  `drums` is one rhythm bar (the JSON of a rhythm-data note), or None for the chords alone.
+  `n` plays the whole n times.
+
+  The bar runs straight on across the chords: it does not start again at each chord. It ends at the bar line after the
+  last chord, where the next of the n times starts; until then the piano rests. The bar's own tempo is not used, and its
+  time signature gives the chords their bars (4/4 without drums). A chord over a bar line is tied.
+
+  Result composes with sequence()/voices(). `data` and `drums` are not changed."""
+  _require_music21()
+  fn = "chord_lane_to_stream"
+  if not isinstance(data, dict):
+    raise ValueError(f"{fn}: data must be a chord lane (a dict), got {type(data).__name__}")
+  if data.get("kind", "chord_lane") != "chord_lane":
+    raise ValueError(f"{fn}: data must have kind 'chord_lane', got {data['kind']!r}")
+  items = data.get("chords")
+  if not isinstance(items, (list, tuple)) or not items:
+    raise ValueError(f"{fn}: chords must be a non-empty list of {{chord, beats}}, got {items!r}")
+  bpm = data.get("tempo_bpm")
+  if isinstance(bpm, bool) or not isinstance(bpm, int) or bpm <= 0:
+    raise ValueError(f"{fn}: tempo_bpm must be a positive whole number, got {bpm!r}")
+  if isinstance(n, bool) or not isinstance(n, int) or n < 1:
+    raise ValueError(f"{fn}: n must be a whole number from 1, got {n!r}")
+  chords, lengths = [], []
+  for i, item in enumerate(items, 1):
+    if not isinstance(item, dict):
+      raise ValueError(f"{fn}: chord {i} must be a {{chord, beats}} dict, got {item!r}")
+    pitches, beats = _lane_chord_pitches(item.get("chord")), item.get("beats")
+    if pitches is None:
+      raise ValueError(f"{fn}: chord {i} is {item.get('chord')!r}; a lane plays triads, written like C, F#m, Bdim, Caug")
+    if isinstance(beats, bool) or not isinstance(beats, (int, float)) or not 0 < beats < float("inf"):
+      raise ValueError(f"{fn}: chord {i} needs beats, a number above 0, got {beats!r}")
+    chords.append(pitches)
+    lengths.append(beats)
+  bar = None
+  meter_name = "4/4"
+  if drums is not None:
+    if not isinstance(drums, dict) or "channels" not in drums:
+      raise ValueError(f"{fn}: drums must be one rhythm bar (a dict with channels), got {drums!r}")
+    meter_name = drums.get("time_signature")
+    if not isinstance(meter_name, str):
+      raise ValueError(f"{fn}: drums needs a time_signature like '4/4', got {meter_name!r}")
+    try:
+      bar = rhythm_data_to_stream({**drums, "tempo_bpm": bpm})
+    except ValueError as e:
+      raise ValueError(f"{fn}: drums: {e}") from None
+  meter_obj = meter.TimeSignature(meter_name)
+  bar_ql = meter_obj.barDuration.quarterLength
+  bars = math.ceil(sum(lengths) / bar_ql)
+
+  piano = stream.Part()
+  piano.append([instrument.Piano(), tempo.MetronomeMark(number=bpm), meter_obj])
+  for _ in range(n):
+    line = chord_stream(chords=chords, tempo=bpm, durations=lengths)
+    line.removeByClass(tempo.MetronomeMark)
+    for measure in _in_bars(line, meter_obj, bars * bar_ql):
+      measure.removeByClass(meter.TimeSignature)
+      piano.append(measure)
+  measures = list(piano.getElementsByClass(stream.Measure))
+  for number, measure in enumerate(measures, 1):
+    measure.number = number
+  for mark in (meter_obj, *piano.getElementsByClass(tempo.MetronomeMark)):
+    piano.remove(mark)
+    measures[0].insert(0, mark)
+  if bar is None:
+    return voices(piano)
+  under = repeat(bar, bars * n)
+  for part in under.parts:                          # one tempo mark (the piano's), and one time signature a staff
+    for i, measure in enumerate(part.getElementsByClass(stream.Measure)):
+      measure.removeByClass(tempo.MetronomeMark if i == 0 else [tempo.MetronomeMark, meter.TimeSignature])
+  return voices(piano, under)
+
+
 def accent_mask(base, mask, mask_channel=None, accent=112, normal=72):
   """Modulate one rhythm with another: accent `base`'s hits wherever `mask` hits. Beat-as-data Phase 3 —
   the first modulation primitive. Rhythm-data in, rhythm-data out (feed the result to rhythm_data_to_stream).
