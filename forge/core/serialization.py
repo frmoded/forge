@@ -487,7 +487,7 @@ def _try_serialize_music21(value, snippet):
     # highlight tracking unchanged).
     if has_perc:
       try:
-        from music21 import midi as _m21midi, note as _note, stream as _stream
+        from music21 import chord as _chord, instrument as _instrument, midi as _m21midi, note as _note, stream as _stream
         import io as _io
         import base64 as _b64
         import copy as _copy
@@ -514,6 +514,9 @@ def _try_serialize_music21(value, snippet):
         for _part in _midi_score.getElementsByClass(_stream.Part):
           _inst = _part.getInstrument(returnDefault=False)
           if _inst is None:
+            # a melody without an instrument would share the drums' MIDI channel: the MIDI copy gets a piano
+            if _part.recurse().getElementsByClass([_note.Note, _chord.Chord]) and not _part.recurse().getElementsByClass(_instrument.Instrument):
+              _part.insert(0, _instrument.Piano())
             continue
           _pmp = getattr(_inst, "percMapPitch", None)
           if _pmp is None:
