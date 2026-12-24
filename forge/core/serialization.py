@@ -380,6 +380,32 @@ def _normalize_percussion_display_pitches(value):
   return display
 
 
+def _measured_for_midi(score):
+  """2026-12-23-1253: music21 exports no MIDI ("cannot process repeats on Stream that does not contain measures") for a
+  score where some Parts hold measures and others do not, e.g. voices_list of a chord_stream and play_at_offsets drums.
+  Put the contents of each Part without measures into ONE long measure: every start and length stays as it is, and a
+  note that crosses a bar line needs no tie. Such a Part without an instrument also gets a piano: music21 looks the
+  channel up by MIDI program, drums have none, and a Part without an instrument would land on the drum channel with
+  them. Works on the MIDI copy only; the drawn score never sees it. A score whose
+  Parts all have measures, or none, is returned untouched, so its MIDI is byte for byte what it was.
+  """
+  from music21 import instrument as _instrument, stream as _stream
+  parts = list(score.getElementsByClass(_stream.Part))
+  bare = [p for p in parts if not p.getElementsByClass(_stream.Measure)]
+  if len(bare) == len(parts):
+    return score
+  for part in bare:
+    measure = _stream.Measure(number=1)
+    for el in list(part):
+      offset = part.elementOffset(el)
+      part.remove(el)
+      measure.insert(offset, el)
+    if not measure.getElementsByClass(_instrument.Instrument):
+      measure.insert(0, _instrument.Piano())
+    part.insert(0, measure)
+  return score
+
+
 def _try_serialize_music21(value, snippet):
   """Return a tagged MusicXML payload if value is a music21 object, else None."""
   try:
@@ -498,7 +524,7 @@ def _try_serialize_music21(value, snippet):
                 _n.pitch.midi = _pmp
               except Exception:
                 pass
-        _mf = _m21midi.translate.streamToMidiFile(_midi_score)
+        _mf = _m21midi.translate.streamToMidiFile(_measured_for_midi(_midi_score))
         _buf = _io.BytesIO()
         _mf.openFileLike(_buf)
         _mf.write()
