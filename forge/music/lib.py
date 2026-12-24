@@ -293,7 +293,11 @@ def sequence(*streams: StreamLike) -> stream.Score:
   produces three continuous staves — one each for Piano, Vocalist, and
   ElectricGuitar — with rests where each is inactive. Sections with the
   SAME instrument at a position merge into one stave; sections with
-  DIFFERENT instruments at the same position split into separate staves."""
+  DIFFERENT instruments at the same position split into separate staves.
+
+  An input without measures (chord_stream) lasts as many bars as its notes
+  need: the next input starts on the bar line after it, and a stave that would
+  mix its loose notes with measures gets them in measures (2026-12-24-1265)."""
   _require_music21()
   if not streams:
     return stream.Score()
@@ -337,6 +341,20 @@ def sequence(*streams: StreamLike) -> stream.Score:
         break
     per_input_padding.append((n_bars, bar_ql, ts_obj, ks_obj))
 
+  # 2026-12-24-1265: an input without measures used to count as no bars at all,
+  # so what came after it started with it. Count its bars: in its own meter, else
+  # the first one that another input names, else 4/4. Full bars, because the drawn
+  # score fills a short last bar with rests: what is heard must start there too.
+  known_ts = next((ts for _, _, ts, _ in per_input_padding if ts is not None), None)
+  for i, (parts, (n_bars, _, _, ks_obj)) in enumerate(zip(per_input_parts, per_input_padding)):
+    if n_bars:
+      continue
+    own = next((el for part in parts for el in part.getElementsByClass(meter.TimeSignature)), None)
+    ts_obj = own or known_ts or meter.TimeSignature('4/4')
+    bar_ql = ts_obj.barDuration.quarterLength
+    n_bars = math.ceil(max((part.highestTime for part in parts), default=0) / bar_ql)
+    per_input_padding[i] = (n_bars, bar_ql, ts_obj, ks_obj)
+
   score = stream.Score()
   for voice_idx in range(n_voices):
     # Group inputs' parts at this voice position by instrument identity.
@@ -368,11 +386,21 @@ def sequence(*streams: StreamLike) -> stream.Score:
       if ref_inst is not None:
         combined.append(copy.deepcopy(ref_inst))
 
+      # Loose notes stay loose in a stave of loose notes only (as before); beside
+      # measures, a section's or a rest's, they go into measures.
+      stave_has_measures = any(
+        members_by_input[i].getElementsByClass(stream.Measure) if i in members_by_input else per_input_padding[i][0]
+        for i in range(len(per_input_parts))
+      )
+
       next_measure_number = 1
       for input_idx, parts in enumerate(per_input_parts):
         if input_idx in members_by_input:
           src_part = members_by_input[input_idx]
           measures = list(src_part.getElementsByClass(stream.Measure))
+          if not measures and stave_has_measures:
+            n_bars, bar_ql, ts_obj, _ = per_input_padding[input_idx]
+            measures = _in_bars(src_part, ts_obj or meter.TimeSignature('4/4'), n_bars * bar_ql)
           if measures:
             for m in measures:
               m_copy = copy.deepcopy(m)
@@ -397,6 +425,10 @@ def sequence(*streams: StreamLike) -> stream.Score:
             is_first_in_stave = (
               j == 0 and not list(combined.getElementsByClass(stream.Measure))
             )
+            # 2026-12-24-1265: a rest in another meter than the stave has so far names it too.
+            last_ts = next(iter(reversed(combined.recurse().getElementsByClass(meter.TimeSignature))), None)
+            if last_ts is not None and ts_obj is not None and last_ts.ratioString != ts_obj.ratioString:
+              m.insert(0, copy.deepcopy(ts_obj))
             if is_first_in_stave:
               if ts_obj is not None:
                 m.insert(0, copy.deepcopy(ts_obj))
@@ -1124,6 +1156,20 @@ def _scale_construction_feedback(
   if extra:
     parts.append(f"Extra: {', '.join(extra)}.")
   return _mcq_wrong(played, expected, " ".join(parts))
+
+
+def _in_bars(part, meter_obj, length_ql):
+  """2026-12-24-1265: a loose part (no measures, e.g. chord_stream) as a list of
+  full measures, `length_ql` quarter notes in all; a note over a bar line is tied.
+  sequence() needs it when such a part shares a stave with measures: music21 draws
+  only the measures. `part` is sequence()'s own copy and is changed."""
+  part.removeByClass(instrument.Instrument)
+  gap = length_ql - part.highestTime
+  if gap > 0:
+    part.append(note.Rest(quarterLength=gap))
+  barred = part.makeMeasures(meterStream=copy.deepcopy(meter_obj), finalBarline=None)
+  barred.makeTies(inPlace=True)
+  return list(barred.getElementsByClass(stream.Measure))
 
 
 def chord_stream(chords, tempo=120, durations=None):
@@ -2053,7 +2099,7 @@ def to_kit_notation(score: stream.Score) -> stream.Score:
   if not percussion_parts:
     # Percussion-less score: deep-copy parts through; non-mutating.
     for p in parts:
-      output.append(copy.deepcopy(p))
+      output.insert(0, copy.deepcopy(p))
     return output
 
   # Build the kit Part.
@@ -2202,14 +2248,16 @@ def to_kit_notation(score: stream.Score) -> stream.Score:
     kit_part.insert(0, voice_feet)
 
   # Assemble output Score: non-percussion parts in original order +
-  # kit Part inserted at the first percussion Part's original index.
+  # kit Part inserted at the first percussion Part's original index. All at offset 0:
+  # `append` put each Part after the last one's end, and a Part without measures then
+  # drew that many empty bars (2026-12-24-1265).
   insert_idx = first_perc_index if first_perc_index is not None else len(non_percussion_parts)
   for i, p in enumerate(non_percussion_parts):
     if i == insert_idx:
-      output.append(kit_part)
-    output.append(copy.deepcopy(p))
+      output.insert(0, kit_part)
+    output.insert(0, copy.deepcopy(p))
   if insert_idx >= len(non_percussion_parts):
-    output.append(kit_part)
+    output.insert(0, kit_part)
 
   return output
 
