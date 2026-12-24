@@ -1,6 +1,6 @@
 """Beat-as-data Phase 7 (drain 2026-10-07-1700): world-rhythm vocabulary — four new percussion channels (bell, claves,
 conga_high, conga_low), the meters 12/8, 6/8 and 5/4 proven end to end, and the five new rhythm data notes executed through
-the real engine from the music-theory SOURCE vault.
+the real engine (since 2026-12-24-1266 from this repo's fixtures, not from the vault).
 
 The existing behaviour (kick/snare/hihat, 4/4, 3/4, every shipped note) is pinned by test_rhythm_data_to_stream.py and
 test_rhythm_example_notes.py, which are untouched and must stay green."""
@@ -11,6 +11,7 @@ import pytest
 from music21 import meter, tempo
 
 from forge.music import lib
+from tests.music._helpers import fixture_vaults
 
 _NEW = {  # channel -> (GM percussion key, MusicXML part name)
   "bell": (56, "Bell"),
@@ -195,12 +196,10 @@ def test_a_grid_that_is_not_a_whole_number_of_groups_is_still_rejected(ts, steps
 
 # ---- (e) the five notes through the real engine ----------------------------------------------------------------
 
-_VAULT = os.path.expanduser("~/projects/music-theory")
+_VAULT = os.path.join(fixture_vaults(), "music-theory")          # 2026-12-24-1266: was the live vault
 _NOTES = os.path.join(_VAULT, "rhythm_data")
 _NEW_NOTES = ["rhythm_pattern_tresillo", "rhythm_pattern_hemiola", "rhythm_pattern_bell_12_8",
               "rhythm_pattern_clave_son_3_2", "rhythm_pattern_tha_dhi_gi_na_thom"]
-_have_notes = all(os.path.isfile(os.path.join(_NOTES, n + ".md")) for n in _NEW_NOTES)
-needs_notes = pytest.mark.skipif(not _have_notes, reason="the five Phase 7 notes are not in the music-theory source vault")
 
 
 def _load_json_block(name):
@@ -211,7 +210,6 @@ def _load_json_block(name):
   return json.loads(m.group(1)), text
 
 
-@needs_notes
 @pytest.mark.parametrize("name,hits_by_channel", [
   ("rhythm_pattern_tresillo", {"kick": [0, 6, 12]}),
   ("rhythm_pattern_hemiola", {"kick": [0, 6], "hihat": [0, 4, 8]}),
@@ -228,7 +226,6 @@ def test_each_note_has_exactly_the_literal_hits_the_prompt_pins(name, hits_by_ch
     assert len(data["channels"][ch]) == data["steps"]
 
 
-@needs_notes
 def test_note_headers_meters_and_tempos():
   expect = {
     "rhythm_pattern_tresillo": ("4/4", 16, 4, 100),
@@ -243,7 +240,6 @@ def test_note_headers_meters_and_tempos():
     assert d["swing_pct"] == 0
 
 
-@needs_notes
 def test_tha_dhi_gi_na_thom_velocities_are_the_pinned_ints():
   d, _ = _load_json_block("rhythm_pattern_tha_dhi_gi_na_thom")
   assert [d["channels"]["conga_high"][i] for i in (0, 4, 8, 12)] == [112, 80, 80, 80]
@@ -254,7 +250,6 @@ def test_tha_dhi_gi_na_thom_velocities_are_the_pinned_ints():
   assert sorted(v for _, v, _, _ in _midi_notes(score)) == [80, 80, 80, 112, 112]
 
 
-@needs_notes
 @pytest.mark.parametrize("name,counts", [
   ("rhythm_pattern_tresillo", {"Kick": 3}),
   ("rhythm_pattern_hemiola", {"Kick": 2, "Closed Hi-Hat": 3}),
@@ -269,7 +264,6 @@ def test_each_note_runs_through_the_real_engine_with_the_hand_worked_hit_counts(
   assert got == counts
 
 
-@needs_notes
 def test_each_note_description_pins_its_literals():
   for name in _NEW_NOTES:
     _, text = _load_json_block(name)

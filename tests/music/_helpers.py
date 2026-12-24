@@ -14,7 +14,7 @@ import tempfile
 from pathlib import Path
 
 
-# 2026-12-24 (drain 1260): the 35 vault notes these tests read are fixtures of this repo (fixtures/vault_notes, with their NOTICE), because the vault deleted
+# 2026-12-24 (drain 1260): the 40 vault notes these tests read are fixtures of this repo (fixtures/vault_notes, with their NOTICE), because the vault deleted
 # most of them. The tests need no other repo for them. Fallback, not needed for a normal run: FORGE_MUSIC_VAULT_PATH and FORGE_MUSIC_THEORY_VAULT_PATH (a
 # music-theory folder) and FORGE_MUSIC_CORE_VAULT_PATH (a music-core folder) make the tests read another checkout instead.
 _FIXTURES = Path(__file__).resolve().parent / "fixtures" / "vault_notes"

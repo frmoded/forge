@@ -17,10 +17,18 @@ def _notes(root):
   return {str(p.relative_to(root)): p.read_bytes() for v in ("music-theory", "music-core") for p in sorted(Path(root, v).rglob("*")) if p.is_file() and ".forge" not in p.parts}
 
 
-def test_the_fixtures_are_exactly_the_35_files_named_in_the_notice():
+def test_the_fixtures_are_exactly_the_40_files_named_in_the_notice():
   listed = dict(reversed(line.split("  ", 1)) for line in (FIXTURES / "SHA256SUMS").read_text().splitlines())
-  assert len(listed) == 35
+  assert len(listed) == 40          # 2026-12-24-1266: 35, and the five Phase 7 rhythms of test_rhythm_world_vocabulary.py
   assert {k: hashlib.sha256(v).hexdigest() for k, v in _notes(FIXTURES).items()} == listed
+  assert [line.split("  <- ")[0] for line in (FIXTURES / "NOTICE").read_text().splitlines() if "  <- " in line] == sorted(listed)
+
+
+def test_no_music_test_reads_a_checkout_in_the_home_folder():
+  """2026-12-24-1266: the last 13 did. The generator of the frozen tempo digests may (nobody runs it in a test run)."""
+  here = Path(__file__).resolve()
+  reads = {str(p.relative_to(here.parent)) for p in here.parent.rglob("*.py") if p != here and "expanduser(" in p.read_text(encoding="utf-8")}
+  assert reads == {"m5_corpus.py"}
 
 
 def test_the_tests_read_a_temporary_copy_with_the_same_bytes():
