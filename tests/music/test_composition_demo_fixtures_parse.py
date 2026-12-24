@@ -36,8 +36,7 @@ import pytest
 
 from forge.recipe import parser
 
-# 2026-10-26 (drain 1330): the notes these fixtures read live in the music-theory vault (the retired forge-music name left every test below skipping). `music_theory_note` finds the vault
-# ($FORGE_MUSIC_THEORY_VAULT_PATH, the sibling of this repo, ~/projects/music-theory); a note that is not there is still a skip that says which.
+# 2026-12-24 (drain 1260): the notes these tests read are fixtures of this repo, found through `music_theory_note` (tests/music/_helpers.py).
 from tests.music._helpers import music_theory_note
 
 

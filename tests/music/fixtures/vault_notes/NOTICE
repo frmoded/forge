@@ -1,0 +1,48 @@
+Vault notes used as test fixtures
+Copyright 2026 Oded Fuhrmann
+
+Licensed under the Apache License, Version 2.0. See LICENSE in this folder.
+
+Copied byte for byte on 2026-12-24 for the tests in tests/music. Do not edit them here: SHA256SUMS pins every file.
+The notes come from two public repositories:
+
+- https://github.com/frmoded/music-theory, commit 8236fe7d778dd21d99dfc123d9a310d60d82aa7d (2026-12-18), Apache-2.0 with this notice.
+  Most of them were deleted from that repository later; they live on here because the engine's tests run them.
+- https://github.com/frmoded/music-core, commit 80d816a2eafe19128b56ace7551e5fbb3bbc5970 (2026-10-21), by the same author;
+  that repository has no license file of its own.
+
+music-core/forge.toml  <- music-core 80d816a, 2026-10-21
+music-core/percussion_lab/companions.md  <- music-core 80d816a, 2026-10-21
+music-core/percussion_lab/dispersing.md  <- music-core 80d816a, 2026-10-21
+music-core/percussion_lab/gathering.md  <- music-core 80d816a, 2026-10-21
+music-core/percussion_lab/peak.md  <- music-core 80d816a, 2026-10-21
+music-core/percussion_lab/resting.md  <- music-core 80d816a, 2026-10-21
+music-core/percussion_lab/solitary.md  <- music-core 80d816a, 2026-10-21
+music-core/percussion_lab/swarming.md  <- music-core 80d816a, 2026-10-21
+music-core/percussion_lab/threading.md  <- music-core 80d816a, 2026-10-21
+music-core/percussion_lab/wake.md  <- music-core 80d816a, 2026-10-21
+music-theory/exercises/build_seventh_chord.md  <- music-theory 8236fe7, 2026-12-18
+music-theory/exercises/build_triad.md  <- music-theory 8236fe7, 2026-12-18
+music-theory/exercises/chord_stream_demo.md  <- music-theory 8236fe7, 2026-12-18
+music-theory/exercises/construct_c_major_piano.md  <- music-theory 8236fe7, 2026-12-18
+music-theory/exercises/guitar_play_smoke.md  <- music-theory 8236fe7, 2026-12-18
+music-theory/exercises/melodic_line_demo.md  <- music-theory 8236fe7, 2026-12-18
+music-theory/exercises/piano_play_smoke.md  <- music-theory 8236fe7, 2026-12-18
+music-theory/exercises/rhythmic_line_demo.md  <- music-theory 8236fe7, 2026-12-18
+music-theory/exercises/scale_construction_a_minor_piano.md  <- music-theory 8236fe7, 2026-12-18
+music-theory/exercises/scale_construction_f_major_piano.md  <- music-theory 8236fe7, 2026-12-18
+music-theory/exercises/scale_construction_g_major_piano.md  <- music-theory 8236fe7, 2026-12-18
+music-theory/forge.toml  <- music-theory 8236fe7, 2026-12-18
+music-theory/percussion/murmuration.md  <- music-theory 8236fe7, 2026-12-18
+music-theory/rhythm_data/rhythm_accented.md  <- music-theory 8236fe7, 2026-12-18
+music-theory/rhythm_data/rhythm_extended_building.md  <- music-theory 8236fe7, 2026-12-18
+music-theory/rhythm_data/rhythm_extended_fills.md  <- music-theory 8236fe7, 2026-12-18
+music-theory/rhythm_data/rhythm_extended_ghost.md  <- music-theory 8236fe7, 2026-12-18
+music-theory/rhythm_data/rhythm_multiplex.md  <- music-theory 8236fe7, 2026-12-18
+music-theory/rhythm_data/rhythm_pattern_straight_rock.md  <- music-theory 8236fe7, 2026-12-18
+music-theory/rhythm_data/rhythm_pattern_syncopated.md  <- music-theory 8236fe7, 2026-12-18
+music-theory/rhythm_data/rhythm_sequence.md  <- music-theory 8236fe7, 2026-12-18
+music-theory/slow_burn/chorus.md  <- music-theory 8236fe7, 2026-12-18
+music-theory/slow_burn/slow_burn.md  <- music-theory 8236fe7, 2026-12-18
+music-theory/slow_burn/solo_chorus.md  <- music-theory 8236fe7, 2026-12-18
+music-theory/slow_burn/twelve_bar_blues_progression.md  <- music-theory 8236fe7, 2026-12-18

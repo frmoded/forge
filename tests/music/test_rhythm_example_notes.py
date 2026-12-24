@@ -12,8 +12,10 @@ from forge.core.executor import exec_python, resolve_action_code
 from forge.core.registry import GraphResolver, SnippetRegistry
 from forge.core.sync_state import derive_sync_state
 
-# 2026-12-23 (drain 1253): the same override as tests/music/_helpers.music_theory_note, so the notes retired from the vault (Forge removal, 1198) can be read from an older checkout.
-_VAULT = os.environ.get("FORGE_MUSIC_THEORY_VAULT_PATH") or os.path.expanduser("~/projects/music-theory")
+from tests.music._helpers import fixture_vaults
+
+# 2026-12-24 (drain 1260): the fixture copy of the vault, or the override (see tests/music/_helpers).
+_VAULT = os.environ.get("FORGE_MUSIC_THEORY_VAULT_PATH") or os.path.join(fixture_vaults(), "music-theory")
 _RHYTHM_DIR = os.path.join(_VAULT, "rhythm_data")
 
 pytestmark = pytest.mark.skipif(

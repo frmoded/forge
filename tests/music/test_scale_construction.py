@@ -207,8 +207,7 @@ def test_scale_construction_registration_lazy_list():
 
 # ------------------------------------------- fixture parses (I14)
 
-# 2026-10-26 (drain 1330): the notes these fixtures read live in the music-theory vault (the retired forge-music name left every test below skipping). `music_theory_note` finds the vault
-# ($FORGE_MUSIC_THEORY_VAULT_PATH, the sibling of this repo, ~/projects/music-theory); a note that is not there is still a skip that says which.
+# 2026-12-24 (drain 1260): the notes these tests read are fixtures of this repo, found through `music_theory_note` (tests/music/_helpers.py).
 from tests.music._helpers import music_theory_note
 
 
@@ -234,7 +233,7 @@ FIXTURES = [
 def test_scale_fixture_recipe_parses(rel):
   path = _note(rel)
   if music_theory_note("forge.toml") is None:
-    pytest.skip("music-theory not checked out beside forge")
+    pytest.skip("no music-theory notes found")
   assert path.exists(), f"{rel} missing — drain 1730 ships four fixtures"
   body = path.read_text(encoding="utf-8")
   assert "# Recipe" in body, f"{rel} has no # Recipe facet"

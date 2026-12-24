@@ -10,6 +10,7 @@ NO HARM (principle P3): the digests in fixtures/m5_frozen/index.json were frozen
 4/4 16-step seed x 3 styles x 1/4/8 bars gives the same extend_rhythm result and the same MusicXML / Kit XML / MIDI as before, and so do the three music-theory rhythm_extended_* notes.
 """
 import json
+import os
 import re
 from pathlib import Path
 
@@ -18,6 +19,7 @@ import pytest
 from forge.core.serialization import serialize_result
 from forge.music import lib
 from tests.music import m5_corpus as mc
+from tests.music._helpers import fixture_vaults
 
 INDEX = json.loads((mc.kc.FIXTURES / "m5_frozen" / "index.json").read_text())
 
@@ -71,8 +73,8 @@ def test_an_explicit_zero_is_the_default(cid):
 
 
 def test_the_three_music_theory_rhythm_extended_notes_produce_the_same_scores():
-  vault = mc.clean_music_theory_head(INDEX["music_theory_head"])
-  assert mc.note_digests(vault, ser) == INDEX["notes"]
+  # 2026-12-24 (drain 1260): from the fixture copy; the four notes it runs have the same bytes there as at INDEX["music_theory_head"], where the digests were frozen
+  assert mc.note_digests(os.path.join(fixture_vaults(), "music-theory"), ser) == INDEX["notes"]
 
 
 # ---- Phase A: rhythm_bars_to_stream carries a tempo per bar --------------------------------------------------------------------------------------------------------------

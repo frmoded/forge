@@ -3,24 +3,37 @@
 Mirrors `tests/moda/_helpers.py`'s shape: conftest.py is fixture-only;
 plain functions live here so test modules can import by name.
 
-`_find_vault()` locates the forge-music vault. Today the published
-vault at `~/projects/forge-music/` is the source of truth (no
-authoring-vault layer like forge-moda has). When/if a forge-music
-authoring vault appears, add it to `_CANDIDATES`.
+`_find_vault()` locates the music vault the tests run: a temporary copy
+of the notes in fixtures/vault_notes, unless an override names another.
 """
+import atexit
+import functools
 import os
+import shutil
+import tempfile
 from pathlib import Path
 
 
-# 2026-10-26 (drain 1330): the vault tests read is now `music-theory` (the retired `forge-music` name left 40 tests skipping with "forge-music not
-# checked out beside forge"). Order: the explicit override, the sibling of this repo (the layout every forge checkout uses), ~/projects/music-theory,
-# and the retired name last (an old checkout that still has it keeps working).
-_CANDIDATES = [
-    os.environ.get("FORGE_MUSIC_VAULT_PATH"),
-    str(Path(__file__).resolve().parents[3] / "music-theory"),
-    os.path.expanduser("~/projects/music-theory"),
-    os.path.expanduser("~/projects/forge-music"),
-]
+# 2026-12-24 (drain 1260): the 35 vault notes these tests read are fixtures of this repo (fixtures/vault_notes, with their NOTICE), because the vault deleted
+# most of them. The tests need no other repo for them. Fallback, not needed for a normal run: FORGE_MUSIC_VAULT_PATH and FORGE_MUSIC_THEORY_VAULT_PATH (a
+# music-theory folder) and FORGE_MUSIC_CORE_VAULT_PATH (a music-core folder) make the tests read another checkout instead.
+_FIXTURES = Path(__file__).resolve().parent / "fixtures" / "vault_notes"
+
+
+@functools.lru_cache(maxsize=None)
+def fixture_vaults():
+    """The folder that holds a temporary copy of the fixture vaults (`music-theory` and `music-core`, side by side): one copy for the run, removed at its end.
+    A copy, because the engine writes a `.forge` folder into the vault it reads."""
+    root = tempfile.mkdtemp(prefix="forge-vault-notes-")
+    atexit.register(shutil.rmtree, root, ignore_errors=True)
+    for name in ("music-theory", "music-core"):
+        shutil.copytree(_FIXTURES / name, Path(root, name), ignore=shutil.ignore_patterns(".forge"))
+    return root
+
+
+def _roots(vault, *variables):
+    """Where a vault is looked for: the overrides that are set, then the fixture copy."""
+    return [os.environ[v] for v in variables if os.environ.get(v)] + [os.path.join(fixture_vaults(), vault)]
 
 
 def _find_vault():
@@ -38,33 +51,24 @@ def _find_vault():
     # longer need this helper. It stays for any future test that
     # legitimately needs vault-level integration (registry resolution,
     # snapshot capture, edge cases).
-    for c in _CANDIDATES:
-        if c and Path(c, "slow_burn", "twelve_bar_blues_progression.md").is_file():
+    for c in _roots("music-theory", "FORGE_MUSIC_VAULT_PATH"):
+        if Path(c, "slow_burn", "twelve_bar_blues_progression.md").is_file():
             return c
     return None
 
 
-def music_theory_note(rel):
-    """Path of a note in the music-theory SOURCE vault, or None when that vault isn't checked out.
-
-    Resolution order: $FORGE_MUSIC_THEORY_VAULT_PATH, the sibling of this repo (the layout every forge
-    checkout uses: <projects>/forge next to <projects>/music-theory), then ~/projects/music-theory. Tests that
-    read a vault note skip with an explicit reason on None instead of hard-coding an absolute /Users/... path
-    (drain 2026-10-05-0100: three test files hard-coded `theory_exercises/`, which was renamed `exercises/`
-    on 2026-09-13, and failed silently-red ever since)."""
-    sibling = Path(__file__).resolve().parents[3] / "music-theory"
-    for root in (os.environ.get("FORGE_MUSIC_THEORY_VAULT_PATH"), sibling, os.path.expanduser("~/projects/music-theory")):
-        if root and Path(root, rel).is_file():
+def _note_in(vault, variable, rel):
+    for root in _roots(vault, variable):
+        if Path(root, rel).is_file():
             return str(Path(root, rel))
     return None
+
+
+def music_theory_note(rel):
+    """Path of a music-theory note (the override $FORGE_MUSIC_THEORY_VAULT_PATH, then the fixture copy), or None when neither has it."""
+    return _note_in("music-theory", "FORGE_MUSIC_THEORY_VAULT_PATH", rel)
 
 
 def music_core_note(rel):
-    """Path of a note in the music-core vault (where the percussion_lab sections live since the 2026-08 migration; music-theory imports it), or None when it isn't checked out.
-
-    Same resolution as `music_theory_note`: $FORGE_MUSIC_CORE_VAULT_PATH, the sibling of this repo, then ~/projects/music-core (drain 2026-10-26-1330)."""
-    sibling = Path(__file__).resolve().parents[3] / "music-core"
-    for root in (os.environ.get("FORGE_MUSIC_CORE_VAULT_PATH"), sibling, os.path.expanduser("~/projects/music-core")):
-        if root and Path(root, rel).is_file():
-            return str(Path(root, rel))
-    return None
+    """Path of a music-core note, where the percussion_lab sections live (the override $FORGE_MUSIC_CORE_VAULT_PATH, then the fixture copy), or None when neither has it."""
+    return _note_in("music-core", "FORGE_MUSIC_CORE_VAULT_PATH", rel)
