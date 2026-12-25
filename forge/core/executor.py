@@ -874,6 +874,12 @@ def read_data_snippet(snippet):
     raise ValueError(f"unsupported content_type: {content_type!r}")
 
   body = extract_body(snippet["body"])
+  if content_type == "json":
+    # A bar the Beat Box saves says in words, above its data, where it came
+    # from (2026-12-24-1286a): then the data is the first json fence.
+    fence = _JSON_FENCE.search(body)
+    if fence:
+      body = fence.group(1)
   return deserialize_text(content_type, body)
 
 
@@ -896,6 +902,10 @@ def _resolve_content_ref(snippet, content_ref):
       f"missing file: {full}")
   return full
 
+
+# A json payload that still has a ```json line in it is a note with words around
+# its fence: json itself cannot hold a line break inside a string.
+_JSON_FENCE = re.compile(r"^```json[ \t]*\n(.*?)^```[ \t]*$", re.MULTILINE | re.DOTALL)
 
 _BODY_HEADING = re.compile(r'^#{1,6}\s+body\s*$', re.IGNORECASE)
 

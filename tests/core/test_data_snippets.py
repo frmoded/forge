@@ -210,3 +210,40 @@ def test_action_calling_data_snippet_doesnt_see_frontmatter():
   caller_code = "def compute(context):\n  return context.compute('d')"
   _, result = exec_python(caller_code, {}, resolver, snippet_id="authoring/caller")
   assert result == "the body"
+
+
+# 2026-12-24-1286a (CCQA 1281 C1): a bar the Beat Box saves says in words where it came from, above its data
+# (the plugin's bar-provenance-core.ts). Read as data it raised "Expecting value: line 1 column 1".
+_BAR_WITH_ITS_STORY = """
+<!-- where this bar came from, written by the plugin -->
+
+# Description
+
+Bar made in the Beat Box; 4 hits in 16 steps, tempo 100.
+
+# Recipe
+
+Draw the bar in the Beat Box.
+
+```json
+{
+  "steps": 16,
+  "channels": {"kick": [true, false]}
+}
+```
+"""
+
+
+def test_json_note_with_words_above_its_fence_reads_the_fence():
+  snippet = _make_data({"content_type": "json"}, _BAR_WITH_ITS_STORY)
+  assert read_data_snippet(snippet) == {"steps": 16, "channels": {"kick": [True, False]}}
+
+
+def test_words_above_a_fence_change_nothing_for_any_other_note():
+  markdown = _make_data({"content_type": "markdown"}, _BAR_WITH_ITS_STORY)
+  assert "Bar made in the Beat Box" in read_data_snippet(markdown)
+  with pytest.raises(ValueError):
+    read_data_snippet(_make_data({"content_type": "json"}, "# Description\n\nNo data here.\n"))
+  assert read_data_snippet(_make_data({"content_type": "json"}, '{"a": 1}')) == {"a": 1}
+  body = "# English\n\nwords\n\n# Body\n\n```json\n[1, 2]\n```\n"
+  assert read_data_snippet(_make_data({"content_type": "json"}, body)) == [1, 2]
