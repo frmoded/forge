@@ -3705,6 +3705,7 @@ def chord_lane_to_stream(data, drums=None, n=1):
 
 _SCORE_KEY = re.compile(r"([A-G])([#b♯♭]?)(m| major| minor|)")
 _SCORE_PITCH = re.compile(r"([A-G])(##|bb|#|b|)([1-7])")
+_SCORE_CLEFS = {"treble": clef.TrebleClef, "bass": clef.BassClef, "alto": clef.AltoClef, "tenor": clef.TenorClef} if clef is not None else {}
 _SCORE_HITS = {"kick": kick, "snare": snare, "hihat": closed_hihat}
 
 
@@ -3722,13 +3723,11 @@ def _score_list(value, name):
   return value
 
 
-def _score_part(inst, entries, bars, meter_obj, key_obj, bpm=None, treble=False):
-  """One staff in full measures. entries: [(start, length, make, tied)] in quarter notes, one after the other, make() a new note or chord, tied the set of pitches held
-  into the next entry (None: a drum hit, never tied and cut at the bar line). A note over a bar line is cut there and tied; what no entry fills is a rest."""
-  bar_ql = meter_obj.barDuration.quarterLength
+def _score_line(entries, measures, bar_ql):
+  """One line of music put into full measures (or voices). entries: [(start, length, make, tied)] in quarter notes, one after the other, make() a new note or chord, tied
+  the set of pitches held into the next entry (None: a drum hit, never tied and cut at the bar line). A note over a bar line is cut there and tied; what no entry fills is a rest."""
   from music21 import tie as _tie
-  measures = [stream.Measure(number=i + 1) for i in range(bars)]
-  held, ends = set(), [0.0] * bars
+  held, ends = set(), [0.0] * len(measures)
 
   def rest(i, upto):
     if upto > ends[i]:
@@ -3755,10 +3754,24 @@ def _score_part(inst, entries, bars, meter_obj, key_obj, bpm=None, treble=False)
       if tied is None:
         break
       at, left = at + piece, left - piece
-  for i in range(bars):
+  for i in range(len(measures)):
     rest(i, bar_ql)
-  if treble:
-    measures[0].insert(0, clef.TrebleClef())
+
+
+def _score_part(inst, entries, bars, meter_obj, key_obj, bpm=None, clef_obj=None, second=()):
+  """One staff in full measures: a line of music (_score_line), and a second voice in the bars where it has a note."""
+  bar_ql = meter_obj.barDuration.quarterLength
+  measures = [stream.Measure(number=i + 1) for i in range(bars)]
+  both = {i for start, length, _, _ in second for i in range(int(start // bar_ql), math.ceil((start + length) / bar_ql))}
+  lines = [[stream.Voice(id=str(v)) if i in both else m for i, m in enumerate(measures)] for v in (1, 2)] if both else [measures]
+  _score_line(entries, lines[0], bar_ql)
+  if both:
+    _score_line(second, [v if i in both else stream.Voice() for i, v in enumerate(lines[1])], bar_ql)
+    for i in sorted(both):
+      for line in lines:
+        measures[i].insert(0, line[i])
+  if clef_obj is not None:
+    measures[0].insert(0, clef_obj)
   if key_obj is not None:
     measures[0].insert(0, copy.deepcopy(key_obj))
   measures[0].insert(0, copy.deepcopy(meter_obj))
@@ -3781,11 +3794,14 @@ def score_to_stream(data):
     time        {"n": 3, "d": 4}
     notes       [{"pitch": "F#4", "length": "3/8", "tie": true}, {"pitch": ["C4", "E4"], "length": "1/4"}, {"rest": true, "length": "1/8"}]:
                 one after the other; a length is a part of a whole note; tie: held into the next entry, which has the same pitch
-                (of two or more pitches at once all must be held: where only some are, music21's MIDI strikes those again)
+                (of two or more pitches at once all must be held: where only some are, music21's MIDI strikes those again).
+                "staff": 2 and "voice": 2 (2026-12-29-1320b; none said: 1): the notes of one voice of one staff stand one after the
+                other from the start, whatever stands between them in the list. Four staves at the most, two voices on each
+    clef        (optional) "treble" (none said), "bass", "alto" or "tenor", or a list of them, one a staff from the top
     chords      (optional) [{"chord": "Gb", "beats": 4}, {"rest": true, "beats": 2}]: triads over the notes, a beat is a quarter note
     drums       (optional) [{"hits": ["kick", "hihat"], "length": "1/8"}, {"rest": true, "length": "1/8"}]
 
-  The staves: the notes on a piano, the chords on a piano an octave under their name and softer, then a staff for each drum that is
+  The staves: the notes on a piano (two staves of notes in a brace), the chords on a piano an octave under their name and softer, then a staff for each drum that is
   used. Every staff has the same bars; the last one is filled with rests. Composes with sequence()/voices(). `data` is not changed."""
   _require_music21()
   fn = "score_to_stream"
@@ -3807,9 +3823,16 @@ def score_to_stream(data):
   tonic = named[1] + {"♯": "#", "♭": "-", "b": "-"}.get(named[2], named[2])
   key_obj = key.Key(tonic, "minor" if named[3] in ("m", " minor") else "major")
 
-  tune, at, rows = [], 0.0, []
+  clefs = data.get("clef", [])
+  clefs = [clefs] if isinstance(clefs, str) else clefs
+  if not isinstance(clefs, (list, tuple)) or len(clefs) > 4 or any(not isinstance(c, str) or c not in _SCORE_CLEFS for c in clefs):
+    raise ValueError(f"{fn}: clef must be treble, bass, alto or tenor, or a list of them, one for each of the four staves at the most, got {data.get('clef')!r}")
+  rows = {(n + 1, 1): [] for n in range(max(1, len(clefs)))}
   for i, item in enumerate(_score_list(data.get("notes"), "notes"), 1):
     length = _score_length(item.get("length"), f"note {i}")
+    where = (item.get("staff", 1), item.get("voice", 1))
+    if type(where[0]) is not int or not 1 <= where[0] <= 4 or type(where[1]) is not int or not 1 <= where[1] <= 2:
+      raise ValueError(f"{fn}: note {i}: staff must be 1 to 4 and voice 1 or 2, got {where[0]!r} and {where[1]!r}")
     pitches = []
     if not item.get("rest"):
       names = item.get("pitch")
@@ -3818,16 +3841,19 @@ def score_to_stream(data):
         if m is None:
           raise ValueError(f"{fn}: note {i}: pitch {name!r} is not a letter A to G, an optional # or b, and an octave 1 to 7 (F#4, Bb3)")
         pitches.append(pitch.Pitch(m[1] + m[2].replace("b", "-") + m[3]))
-    rows.append((at, length, pitches, bool(item.get("tie")) and bool(pitches)))
-    at += length
-  for i, (start, length, pitches, tied) in enumerate(rows):
-    after = {q.midi for q in rows[i + 1][2]} if i + 1 < len(rows) else set()
-    on = {q.midi for q in pitches} & after if tied else set()
-    if tied and not on:
-      raise ValueError(f"{fn}: note {i + 1} is tied, but the next one has none of its pitches")
-    if pitches:
-      tune.append((start, length, lambda p=pitches: note.Note(copy.deepcopy(p[0])) if len(p) == 1 else chord.Chord(copy.deepcopy(p)), on))
-  bars = math.ceil(at / bar_ql)
+    row = rows.setdefault(where, [])
+    row.append((row[-1][0] + row[-1][1] if row else 0.0, length, pitches, bool(item.get("tie")) and bool(pitches), i))
+  tunes = {}
+  for where, row in rows.items():
+    tunes[where] = []
+    for i, (start, length, pitches, tied, number) in enumerate(row):
+      after = {q.midi for q in row[i + 1][2]} if i + 1 < len(row) else set()
+      on = {q.midi for q in pitches} & after if tied else set()
+      if tied and not on:
+        raise ValueError(f"{fn}: note {number} is tied, but the next one has none of its pitches")
+      if pitches:
+        tunes[where].append((start, length, lambda p=pitches: note.Note(copy.deepcopy(p[0])) if len(p) == 1 else chord.Chord(copy.deepcopy(p)), on))
+  bars = max(math.ceil((row[-1][0] + row[-1][1]) / bar_ql) for row in rows.values() if row)
   end = bars * bar_ql
 
   under, at = [], 0.0
@@ -3863,7 +3889,9 @@ def score_to_stream(data):
     if at > end:
       raise ValueError(f"{fn}: the drums go on after the last bar")
 
-  parts = [_score_part(instrument.Piano(), tune, bars, meter_obj, key_obj, bpm, treble=True)]
+  count = max(staff for staff, _ in rows)
+  clefs = [clefs[i] if i < len(clefs) else "bass" if i == 1 else "treble" for i in range(count)]
+  parts = [_score_part(instrument.Piano(), tunes.get((i + 1, 1), []), bars, meter_obj, key_obj, None if i else bpm, _SCORE_CLEFS[c](), tunes.get((i + 1, 2), [])) for i, c in enumerate(clefs)]
   if under:
     parts.append(_score_part(instrument.Piano(), under, bars, meter_obj, key_obj))
   for name, make_drum in _SCORE_HITS.items():
@@ -3876,7 +3904,11 @@ def score_to_stream(data):
         n.pitch.midi = midi
         return n
       parts.append(_score_part(inst, [(start, length, strike, None) for start, length in mine], bars, meter_obj, None))
-  return voices(*parts)
+  made = voices(*parts)
+  if count == 2:
+    from music21 import layout as _layout
+    made.insert(0, _layout.StaffGroup(list(made.parts)[:2], symbol="brace", barTogether=True))
+  return made
 
 
 def accent_mask(base, mask, mask_channel=None, accent=112, normal=72):
