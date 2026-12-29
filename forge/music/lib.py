@@ -12,7 +12,9 @@ building block, not a finished artifact.
 """
 from __future__ import annotations
 
+import bisect
 import copy
+import functools
 import json
 import math
 import os
@@ -3707,6 +3709,7 @@ _SCORE_KEY = re.compile(r"([A-G])([#b♯♭]?)(m| major| minor|)")
 _SCORE_PITCH = re.compile(r"([A-G])(##|bb|#|b|)([1-7])")
 _SCORE_CLEFS = {"treble": clef.TrebleClef, "bass": clef.BassClef, "alto": clef.AltoClef, "tenor": clef.TenorClef} if clef is not None else {}
 _SCORE_HITS = {"kick": kick, "snare": snare, "hihat": closed_hihat}
+_SCORE_DYNAMICS = ("pp", "p", "mp", "mf", "f", "ff")          # each 16 of MIDI velocity louder than the one before, mf is 90, as in the score editor
 
 
 def _score_length(value, where):
@@ -3723,11 +3726,81 @@ def _score_list(value, name):
   return value
 
 
-def _score_line(entries, measures, bar_ql):
+def _score_meter(value):
+  if not isinstance(value, dict) or not all(type(value.get(k)) is int for k in "nd") or not 1 <= value["n"] <= 32 or value["d"] not in (1, 2, 4, 8, 16):
+    raise ValueError(f"score_to_stream: time must be like {{'n': 3, 'd': 4}}, got {value!r}")
+  return meter.TimeSignature(f"{value['n']}/{value['d']}")
+
+
+def _score_key(value):
+  named = _SCORE_KEY.fullmatch(value.strip()) if isinstance(value, str) else None
+  if named is None:
+    raise ValueError(f"score_to_stream: key must be a letter A to G with an optional # or b, then major or minor, got {value!r}")
+  return key.Key(named[1] + {"♯": "#", "♭": "-", "b": "-"}.get(named[2], named[2]), "minor" if named[3] in ("m", " minor") else "major")
+
+
+def _score_bars(meter_obj, key_obj, changes, end):
+  """The bars up to the one the time `end` (in quarter notes) is in: [(start, length, the time signature that begins there or None, the key signature or None)]."""
+  out, at, now = [], 0.0, meter_obj
+  while at < end:
+    new_meter, new_key = changes.get(len(out) + 1, (None, None)) if out else (meter_obj, key_obj)
+    now = new_meter or now
+    out.append((at, now.barDuration.quarterLength, new_meter, new_key))
+    at += out[-1][1]
+  return out
+
+
+def _score_marks(item, where, after=None, slurs=True):
+  """The marks of an entry, checked: (dyn, hairpin, slur). after: the entry next to it on its line."""
+  dyn, hairpin, slur = item.get("dyn"), item.get("hairpin"), item.get("slur")
+  if dyn is not None and (item.get("rest") or dyn not in _SCORE_DYNAMICS):
+    raise ValueError(f"score_to_stream: {where}: dyn must be {', '.join(_SCORE_DYNAMICS)}, on a note and not on a rest, got {dyn!r}")
+  if hairpin is not None and hairpin not in ("<", ">"):
+    raise ValueError(f"score_to_stream: {where}: hairpin must be '<' or '>', got {hairpin!r}")
+  if slur and (not slurs or item.get("rest") or after is None or after.get("rest")):
+    raise ValueError(f"score_to_stream: {where} has a slur, but no note comes right after it")
+  return dyn, hairpin, bool(slur)
+
+
+def _score_loudness(lines):
+  """How loud a staff is: a function of the time, in dynamics from mf (pp -3 to ff 2). lines: its lines of music, each [(start, length, dyn, hairpin)].
+  A mark holds until the next one. A hairpin goes to the first mark inside it or at its end that is further its way, else one dynamic further."""
+  marks = []
+  for line in lines:
+    run = None
+    for start, length, dyn, hairpin in line:
+      if dyn:
+        marks.append([start, 0, _SCORE_DYNAMICS.index(dyn) - 3, None])
+      if hairpin and run and run[2] == hairpin:
+        run[3] = start + length
+      elif hairpin:
+        run = [start, 1, hairpin, start + length]
+        marks.append(run)
+      else:
+        run = None
+  marks.sort(key=lambda m: m[:2])
+
+  def level(t):
+    now = 0.0
+    for start, wide, what, stop in marks:
+      if start > t:
+        break
+      if not wide:
+        now = what
+        continue
+      way = 1 if what == "<" else -1
+      aim = next(((m[0], m[2]) for m in marks if not m[1] and start < m[0] <= stop and (m[2] - now) * way > 0), (stop, max(-3, min(2, now + way))))
+      now += (aim[1] - now) * min(1, (t - start) / (aim[0] - start))
+    return now
+  level.marked = bool(marks)
+  return level
+
+
+def _score_line(entries, measures, grid):
   """One line of music put into full measures (or voices). entries: [(start, length, make, tied)] in quarter notes, one after the other, make() a new note or chord, tied
-  the set of pitches held into the next entry (None: a drum hit, never tied and cut at the bar line). A note over a bar line is cut there and tied; what no entry fills is a rest."""
+  the set of pitches held into the next entry (None: a drum hit, never tied and cut at the bar line). grid: the bars (_score_bars). A note over a bar line is cut there and tied; what no entry fills is a rest."""
   from music21 import tie as _tie
-  held, ends = set(), [0.0] * len(measures)
+  held, ends, starts = set(), [0.0] * len(measures), [b[0] for b in grid]
 
   def rest(i, upto):
     if upto > ends[i]:
@@ -3736,9 +3809,9 @@ def _score_line(entries, measures, bar_ql):
   for start, length, make, tied in entries:
     at, left = start, length
     while left > 0:
-      i = int(at // bar_ql)
-      here = at - i * bar_ql
-      piece = min(left, bar_ql - here)
+      i = bisect.bisect_right(starts, at) - 1
+      here = at - starts[i]
+      piece = min(left, grid[i][1] - here)
       rest(i, here)
       sound = make()
       sound.quarterLength = piece
@@ -3755,26 +3828,27 @@ def _score_line(entries, measures, bar_ql):
         break
       at, left = at + piece, left - piece
   for i in range(len(measures)):
-    rest(i, bar_ql)
+    rest(i, grid[i][1])
 
 
-def _score_part(inst, entries, bars, meter_obj, key_obj, bpm=None, clef_obj=None, second=()):
-  """One staff in full measures: a line of music (_score_line), and a second voice in the bars where it has a note."""
-  bar_ql = meter_obj.barDuration.quarterLength
-  measures = [stream.Measure(number=i + 1) for i in range(bars)]
-  both = {i for start, length, _, _ in second for i in range(int(start // bar_ql), math.ceil((start + length) / bar_ql))}
+def _score_part(inst, entries, grid, pitched=True, bpm=None, clef_obj=None, second=()):
+  """One staff in full measures: a line of music (_score_line), and a second voice in the bars where it has a note. pitched: with the key signatures."""
+  measures = [stream.Measure(number=i + 1) for i in range(len(grid))]
+  both = {i for start, length, _, _ in second for i, bar in enumerate(grid) if start < bar[0] + bar[1] and start + length > bar[0]}
   lines = [[stream.Voice(id=str(v)) if i in both else m for i, m in enumerate(measures)] for v in (1, 2)] if both else [measures]
-  _score_line(entries, lines[0], bar_ql)
+  _score_line(entries, lines[0], grid)
   if both:
-    _score_line(second, [v if i in both else stream.Voice() for i, v in enumerate(lines[1])], bar_ql)
+    _score_line(second, [v if i in both else stream.Voice() for i, v in enumerate(lines[1])], grid)
     for i in sorted(both):
       for line in lines:
         measures[i].insert(0, line[i])
   if clef_obj is not None:
     measures[0].insert(0, clef_obj)
-  if key_obj is not None:
-    measures[0].insert(0, copy.deepcopy(key_obj))
-  measures[0].insert(0, copy.deepcopy(meter_obj))
+  for measure, (_, _, new_meter, new_key) in zip(measures, grid):
+    if new_key is not None and pitched:
+      measure.insert(0, copy.deepcopy(new_key))
+    if new_meter is not None:
+      measure.insert(0, copy.deepcopy(new_meter))
   if bpm is not None:
     measures[0].insert(0, tempo.MetronomeMark(number=bpm))
   part = stream.Part()
@@ -3798,10 +3872,14 @@ def score_to_stream(data):
                 "staff": 2 and "voice": 2 (2026-12-29-1320b; none said: 1): the notes of one voice of one staff stand one after the
                 other from the start, whatever stands between them in the list. Four staves at the most, two voices on each
     clef        (optional) "treble" (none said), "bass", "alto" or "tenor", or a list of them, one a staff from the top
+    changes     (optional, 2026-12-29-1320d) another key or time from a bar on: [{"bar": 3, "key": "D major", "time": {"n": 3, "d": 4}}], one of
+                the two or both; bars count from 1, bar 2 at the least, in order
+    dyn, hairpin, slur   (optional, 1320d) on an entry of notes, the first two on a drum entry too: "dyn": "pp" to "ff", how loud its staff is from there on;
+                "hairpin": "<" or ">", on every entry under it; "slur": true, on every note but the last one under it
     chords      (optional) [{"chord": "Gb", "beats": 4}, {"rest": true, "beats": 2}]: triads over the notes, a beat is a quarter note
     drums       (optional) [{"hits": ["kick", "hihat"], "length": "1/8"}, {"rest": true, "length": "1/8"}]
 
-  The staves: the notes on a piano (two staves of notes in a brace), the chords on a piano an octave under their name and softer, then a staff for each drum that is
+  The staves: the notes on a piano (two staves of notes in a brace), the chords on a piano an octave under their name and softer (they follow the first staff's dynamics), then a staff for each drum that is
   used. Every staff has the same bars; the last one is filled with rests. Composes with sequence()/voices(). `data` is not changed."""
   _require_music21()
   fn = "score_to_stream"
@@ -3812,16 +3890,12 @@ def score_to_stream(data):
   bpm = data.get("tempo_bpm")
   if isinstance(bpm, bool) or not isinstance(bpm, (int, float)) or not 0 < bpm < float("inf"):
     raise ValueError(f"{fn}: tempo_bpm must be a positive number, got {bpm!r}")
-  size = data.get("time")
-  if not isinstance(size, dict) or not all(type(size.get(k)) is int for k in "nd") or not 1 <= size["n"] <= 32 or size["d"] not in (1, 2, 4, 8, 16):
-    raise ValueError(f"{fn}: time must be like {{'n': 3, 'd': 4}}, got {size!r}")
-  meter_obj = meter.TimeSignature(f"{size['n']}/{size['d']}")
-  bar_ql = meter_obj.barDuration.quarterLength
-  named = _SCORE_KEY.fullmatch(data["key"].strip()) if isinstance(data.get("key"), str) else None
-  if named is None:
-    raise ValueError(f"{fn}: key must be a letter A to G with an optional # or b, then major or minor, got {data.get('key')!r}")
-  tonic = named[1] + {"♯": "#", "♭": "-", "b": "-"}.get(named[2], named[2])
-  key_obj = key.Key(tonic, "minor" if named[3] in ("m", " minor") else "major")
+  meter_obj, key_obj = _score_meter(data.get("time")), _score_key(data.get("key"))
+  changes = {}
+  for i, item in enumerate(_score_list(data["changes"], "changes") if data.get("changes") else [], 1):
+    if type(item.get("bar")) is not int or item["bar"] <= max(changes, default=1) or (item.get("key") is None and item.get("time") is None):
+      raise ValueError(f"{fn}: change {i} must say its bar, 2 at the least and one after the other, and a key or a time, got {item!r}")
+    changes[item["bar"]] = (None if item.get("time") is None else _score_meter(item["time"]), None if item.get("key") is None else _score_key(item["key"]))
 
   clefs = data.get("clef", [])
   clefs = [clefs] if isinstance(clefs, str) else clefs
@@ -3842,19 +3916,42 @@ def score_to_stream(data):
           raise ValueError(f"{fn}: note {i}: pitch {name!r} is not a letter A to G, an optional # or b, and an octave 1 to 7 (F#4, Bb3)")
         pitches.append(pitch.Pitch(m[1] + m[2].replace("b", "-") + m[3]))
     row = rows.setdefault(where, [])
-    row.append((row[-1][0] + row[-1][1] if row else 0.0, length, pitches, bool(item.get("tie")) and bool(pitches), i))
-  tunes = {}
+    row.append((row[-1][0] + row[-1][1] if row else 0.0, length, pitches, bool(item.get("tie")) and bool(pitches), i, item))
+  tunes, marks, bows = {}, {}, []          # bows: [(the staff, "slur", "<" or ">", the entries under it)]; an entry's notes, one for each piece of it, are in `made`
+  made = {}
   for where, row in rows.items():
     tunes[where] = []
-    for i, (start, length, pitches, tied, number) in enumerate(row):
+    marks[where] = [(start, length) + _score_marks(item, f"note {number}", row[i + 1][5] if i + 1 < len(row) else None) for i, (start, length, _, _, number, item) in enumerate(row)]
+    for what, column in (("slur", 4), ("hairpin", 3)):
+      run = []
+      for i, mark in enumerate(marks[where] + [(None,) * 5]):
+        if run and mark[column] != marks[where][run[0]][column]:
+          bows.append((where[0], marks[where][run[0]][column], [row[k][4] for k in run + ([i] if what == "slur" else [])]))
+          run = []
+        if mark[column]:
+          run.append(i)
+    for i, (start, length, pitches, tied, number, _) in enumerate(row):
       after = {q.midi for q in row[i + 1][2]} if i + 1 < len(row) else set()
       on = {q.midi for q in pitches} & after if tied else set()
       if tied and not on:
         raise ValueError(f"{fn}: note {number} is tied, but the next one has none of its pitches")
       if pitches:
-        tunes[where].append((start, length, lambda p=pitches: note.Note(copy.deepcopy(p[0])) if len(p) == 1 else chord.Chord(copy.deepcopy(p)), on))
-  bars = max(math.ceil((row[-1][0] + row[-1][1]) / bar_ql) for row in rows.values() if row)
-  end = bars * bar_ql
+        def sound(p=pitches, number=number, staff=where[0], start=start):
+          one = note.Note(copy.deepcopy(p[0])) if len(p) == 1 else chord.Chord(copy.deepcopy(p))
+          loud(one, staff, start)
+          made.setdefault(number, []).append(one)
+          return one
+        tunes[where].append((start, length, sound, on))
+  levels = {staff: _score_loudness([[m[:4] for m in marks[w]] for w in marks if w[0] == staff]) for staff, _ in rows}
+
+  def loud(one, staff, at, most=90):          # nothing is set where nothing is marked
+    if levels[staff].marked:
+      one.volume.velocity = round(most * (90 + 16 * levels[staff](at)) / 90)
+      one.volume.velocityIsRelative = False          # music21 would count its own Dynamic in as well
+    elif most != 90:
+      one.volume.velocity = most
+  grid = _score_bars(meter_obj, key_obj, changes, max(row[-1][0] + row[-1][1] for row in rows.values() if row))
+  end = grid[-1][0] + grid[-1][1]
 
   under, at = [], 0.0
   if data.get("chords") is not None:
@@ -3869,17 +3966,18 @@ def score_to_stream(data):
         if at >= end:
           raise ValueError(f"{fn}: chord {i} stands after the last bar")
 
-        def triad(names=names):
-          made = chord.Chord([pitch.Pitch(n).transpose(-12) for n in names])
-          made.volume.velocity = 56
-          return made
+        def triad(names=names, at=at):
+          one = chord.Chord([pitch.Pitch(n).transpose(-12) for n in names])
+          loud(one, 1, at, 56)
+          return one
         under.append((at, min(beats, end - at), triad, set()))
       at += beats
 
-  hits, at = [], 0.0
+  hits, at, strokes = [], 0.0, []
   if data.get("drums") is not None:
     for i, item in enumerate(_score_list(data["drums"], "drums"), 1):
       length = _score_length(item.get("length"), f"drums {i}")
+      strokes.append((at, length) + _score_marks(item, f"drums {i}", slurs=False)[:2])
       if not item.get("rest"):
         names = item.get("hits")
         if not isinstance(names, (list, tuple)) or not names or any(n not in _SCORE_HITS for n in names) or len(set(names)) < len(names):
@@ -3888,22 +3986,34 @@ def score_to_stream(data):
       at += length
     if at > end:
       raise ValueError(f"{fn}: the drums go on after the last bar")
+  levels["drums"] = _score_loudness([strokes])
 
   count = max(staff for staff, _ in rows)
   clefs = [clefs[i] if i < len(clefs) else "bass" if i == 1 else "treble" for i in range(count)]
-  parts = [_score_part(instrument.Piano(), tunes.get((i + 1, 1), []), bars, meter_obj, key_obj, None if i else bpm, _SCORE_CLEFS[c](), tunes.get((i + 1, 2), [])) for i, c in enumerate(clefs)]
+  parts = [_score_part(instrument.Piano(), tunes.get((i + 1, 1), []), grid, True, None if i else bpm, _SCORE_CLEFS[c](), tunes.get((i + 1, 2), [])) for i, c in enumerate(clefs)]
+  for row in rows.values():
+    for *_, number, item in row:
+      if item.get("dyn"):
+        first = made[number][0]
+        first.activeSite.insert(first.offset, dynamics.Dynamic(item["dyn"]))
+  for staff, what, numbers in bows:
+    ends = [made[n] for n in numbers if n in made]          # a hairpin may begin or end over a rest
+    if ends:
+      span = {True: _spanner.Slur, "<": dynamics.Crescendo, ">": dynamics.Diminuendo}[what]
+      parts[staff - 1].insert(0, span(ends[0][0], ends[-1][0 if what is True else -1]))
   if under:
-    parts.append(_score_part(instrument.Piano(), under, bars, meter_obj, key_obj))
+    parts.append(_score_part(instrument.Piano(), under, grid))
   for name, make_drum in _SCORE_HITS.items():
     mine = [(start, length) for start, length, names in hits if name in names]
     if mine:
       inst = make_drum()
 
-      def strike(midi=inst.percMapPitch):
+      def strike(start, midi=inst.percMapPitch):
         n = note.Note("C4")
         n.pitch.midi = midi
+        loud(n, "drums", start)
         return n
-      parts.append(_score_part(inst, [(start, length, strike, None) for start, length in mine], bars, meter_obj, None))
+      parts.append(_score_part(inst, [(start, length, functools.partial(strike, start), None) for start, length in mine], grid, False))
   made = voices(*parts)
   if count == 2:
     from music21 import layout as _layout
