@@ -129,6 +129,8 @@ try:
     "rhythm_data_to_stream": _music_lib.rhythm_data_to_stream,
     # 2026-12-24-1272: a chord lane on a piano over one drum bar, at the lane's tempo.
     "chord_lane_to_stream": _music_lib.chord_lane_to_stream,
+    # 2026-12-29-1320a: a score written in the score editor.
+    "score_to_stream": _music_lib.score_to_stream,
     # Beat-as-data Phase 3 (drain 2026-10-04-2330) — first modulation primitive: accent one
     # rhythm-data pattern's hits by another's. Rhythm-data in, rhythm-data out.
     "accent_mask": _music_lib.accent_mask,
@@ -252,6 +254,8 @@ _MUSIC_LAZY_CHIP_NAMES = (
   "rhythm_data_to_stream",
   # 2026-12-24-1272.
   "chord_lane_to_stream",
+  # 2026-12-29-1320a.
+  "score_to_stream",
   # Beat-as-data Phase 3 (drain 2026-10-04-2330).
   "accent_mask",
   # Beat-as-data Phase 4 (drain 2026-10-05-2100).

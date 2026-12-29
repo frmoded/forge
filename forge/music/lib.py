@@ -3703,6 +3703,182 @@ def chord_lane_to_stream(data, drums=None, n=1):
   return voices(piano, under)
 
 
+_SCORE_KEY = re.compile(r"([A-G])([#b♯♭]?)(m| major| minor|)")
+_SCORE_PITCH = re.compile(r"([A-G])(##|bb|#|b|)([1-7])")
+_SCORE_HITS = {"kick": kick, "snare": snare, "hihat": closed_hihat}
+
+
+def _score_length(value, where):
+  """A length of a score, a part of a whole note ("3/8"), in quarter notes. The shortest is a 64th and every length is a whole number of them, as in the score editor."""
+  m = re.fullmatch(r"([0-9]+)/([0-9]+)", value) if isinstance(value, str) else None
+  if m is None or int(m[2]) == 0 or int(m[1]) == 0 or 64 * int(m[1]) % int(m[2]):
+    raise ValueError(f"score_to_stream: {where}: length {value!r} is not a part of a whole note, such as 1/4 or 3/8")
+  return 4 * int(m[1]) / int(m[2])
+
+
+def _score_list(value, name):
+  if not isinstance(value, (list, tuple)) or not value or not all(isinstance(e, dict) for e in value):
+    raise ValueError(f"score_to_stream: {name} must be a non-empty list of entries, got {value!r}")
+  return value
+
+
+def _score_part(inst, entries, bars, meter_obj, key_obj, bpm=None, treble=False):
+  """One staff in full measures. entries: [(start, length, make, tied)] in quarter notes, one after the other, make() a new note or chord, tied the set of pitches held
+  into the next entry (None: a drum hit, never tied and cut at the bar line). A note over a bar line is cut there and tied; what no entry fills is a rest."""
+  bar_ql = meter_obj.barDuration.quarterLength
+  from music21 import tie as _tie
+  measures = [stream.Measure(number=i + 1) for i in range(bars)]
+  held, ends = set(), [0.0] * bars
+
+  def rest(i, upto):
+    if upto > ends[i]:
+      measures[i].insert(ends[i], note.Rest(quarterLength=upto - ends[i]))
+      ends[i] = upto
+  for start, length, make, tied in entries:
+    at, left = start, length
+    while left > 0:
+      i = int(at // bar_ql)
+      here = at - i * bar_ql
+      piece = min(left, bar_ql - here)
+      rest(i, here)
+      sound = make()
+      sound.quarterLength = piece
+      if tied is not None:
+        for one in (sound.notes if isinstance(sound, chord.Chord) else [sound]):
+          midi = one.pitch.midi
+          back, on = midi in held, left > piece or midi in tied
+          if back or on:
+            one.tie = _tie.Tie("continue" if back and on else "start" if on else "stop")
+        held = {q.midi for q in sound.pitches if left > piece or q.midi in tied}
+      measures[i].insert(here, sound)
+      ends[i] = here + piece
+      if tied is None:
+        break
+      at, left = at + piece, left - piece
+  for i in range(bars):
+    rest(i, bar_ql)
+  if treble:
+    measures[0].insert(0, clef.TrebleClef())
+  if key_obj is not None:
+    measures[0].insert(0, copy.deepcopy(key_obj))
+  measures[0].insert(0, copy.deepcopy(meter_obj))
+  if bpm is not None:
+    measures[0].insert(0, tempo.MetronomeMark(number=bpm))
+  part = stream.Part()
+  part.insert(0, inst)
+  for measure in measures:
+    part.append(measure)
+  return part
+
+
+def score_to_stream(data):
+  """2026-12-29-1320a: a score written in the score editor ("Copy as score", a note in scores/), as one Score that plays what the editor plays.
+
+  `data` is the JSON such a note holds:
+    kind        "score"
+    key         "G major", "Bb minor", "F#m": the key signature
+    tempo_bpm   quarter-note BPM
+    time        {"n": 3, "d": 4}
+    notes       [{"pitch": "F#4", "length": "3/8", "tie": true}, {"pitch": ["C4", "E4"], "length": "1/4"}, {"rest": true, "length": "1/8"}]:
+                one after the other; a length is a part of a whole note; tie: held into the next entry, which has the same pitch
+                (of two or more pitches at once all must be held: where only some are, music21's MIDI strikes those again)
+    chords      (optional) [{"chord": "Gb", "beats": 4}, {"rest": true, "beats": 2}]: triads over the notes, a beat is a quarter note
+    drums       (optional) [{"hits": ["kick", "hihat"], "length": "1/8"}, {"rest": true, "length": "1/8"}]
+
+  The staves: the notes on a piano, the chords on a piano an octave under their name and softer, then a staff for each drum that is
+  used. Every staff has the same bars; the last one is filled with rests. Composes with sequence()/voices(). `data` is not changed."""
+  _require_music21()
+  fn = "score_to_stream"
+  if not isinstance(data, dict):
+    raise ValueError(f"{fn}: data must be a score (a dict), got {type(data).__name__}")
+  if data.get("kind") != "score":
+    raise ValueError(f"{fn}: data must have kind 'score', got {data.get('kind')!r}")
+  bpm = data.get("tempo_bpm")
+  if isinstance(bpm, bool) or not isinstance(bpm, (int, float)) or not 0 < bpm < float("inf"):
+    raise ValueError(f"{fn}: tempo_bpm must be a positive number, got {bpm!r}")
+  size = data.get("time")
+  if not isinstance(size, dict) or not all(type(size.get(k)) is int for k in "nd") or not 1 <= size["n"] <= 32 or size["d"] not in (1, 2, 4, 8, 16):
+    raise ValueError(f"{fn}: time must be like {{'n': 3, 'd': 4}}, got {size!r}")
+  meter_obj = meter.TimeSignature(f"{size['n']}/{size['d']}")
+  bar_ql = meter_obj.barDuration.quarterLength
+  named = _SCORE_KEY.fullmatch(data["key"].strip()) if isinstance(data.get("key"), str) else None
+  if named is None:
+    raise ValueError(f"{fn}: key must be a letter A to G with an optional # or b, then major or minor, got {data.get('key')!r}")
+  tonic = named[1] + {"♯": "#", "♭": "-", "b": "-"}.get(named[2], named[2])
+  key_obj = key.Key(tonic, "minor" if named[3] in ("m", " minor") else "major")
+
+  tune, at, rows = [], 0.0, []
+  for i, item in enumerate(_score_list(data.get("notes"), "notes"), 1):
+    length = _score_length(item.get("length"), f"note {i}")
+    pitches = []
+    if not item.get("rest"):
+      names = item.get("pitch")
+      for name in names if isinstance(names, (list, tuple)) and names else [names]:
+        m = _SCORE_PITCH.fullmatch(name) if isinstance(name, str) else None
+        if m is None:
+          raise ValueError(f"{fn}: note {i}: pitch {name!r} is not a letter A to G, an optional # or b, and an octave 1 to 7 (F#4, Bb3)")
+        pitches.append(pitch.Pitch(m[1] + m[2].replace("b", "-") + m[3]))
+    rows.append((at, length, pitches, bool(item.get("tie")) and bool(pitches)))
+    at += length
+  for i, (start, length, pitches, tied) in enumerate(rows):
+    after = {q.midi for q in rows[i + 1][2]} if i + 1 < len(rows) else set()
+    on = {q.midi for q in pitches} & after if tied else set()
+    if tied and not on:
+      raise ValueError(f"{fn}: note {i + 1} is tied, but the next one has none of its pitches")
+    if pitches:
+      tune.append((start, length, lambda p=pitches: note.Note(copy.deepcopy(p[0])) if len(p) == 1 else chord.Chord(copy.deepcopy(p)), on))
+  bars = math.ceil(at / bar_ql)
+  end = bars * bar_ql
+
+  under, at = [], 0.0
+  if data.get("chords") is not None:
+    for i, item in enumerate(_score_list(data["chords"], "chords"), 1):
+      beats = item.get("beats")
+      if isinstance(beats, bool) or not isinstance(beats, (int, float)) or not 0 < beats < float("inf"):
+        raise ValueError(f"{fn}: chord {i} needs beats, a number above 0, got {beats!r}")
+      if not item.get("rest"):
+        names = _lane_chord_pitches(item.get("chord"))
+        if names is None:
+          raise ValueError(f"{fn}: chord {i} is {item.get('chord')!r}; a score plays triads, written like C, F#m, Bdim, Caug")
+        if at >= end:
+          raise ValueError(f"{fn}: chord {i} stands after the last bar")
+
+        def triad(names=names):
+          made = chord.Chord([pitch.Pitch(n).transpose(-12) for n in names])
+          made.volume.velocity = 56
+          return made
+        under.append((at, min(beats, end - at), triad, set()))
+      at += beats
+
+  hits, at = [], 0.0
+  if data.get("drums") is not None:
+    for i, item in enumerate(_score_list(data["drums"], "drums"), 1):
+      length = _score_length(item.get("length"), f"drums {i}")
+      if not item.get("rest"):
+        names = item.get("hits")
+        if not isinstance(names, (list, tuple)) or not names or any(n not in _SCORE_HITS for n in names) or len(set(names)) < len(names):
+          raise ValueError(f"{fn}: drums {i}: hits must be kick, snare or hihat, each once, got {names!r}")
+        hits.append((at, length, names))
+      at += length
+    if at > end:
+      raise ValueError(f"{fn}: the drums go on after the last bar")
+
+  parts = [_score_part(instrument.Piano(), tune, bars, meter_obj, key_obj, bpm, treble=True)]
+  if under:
+    parts.append(_score_part(instrument.Piano(), under, bars, meter_obj, key_obj))
+  for name, make_drum in _SCORE_HITS.items():
+    mine = [(start, length) for start, length, names in hits if name in names]
+    if mine:
+      inst = make_drum()
+
+      def strike(midi=inst.percMapPitch):
+        n = note.Note("C4")
+        n.pitch.midi = midi
+        return n
+      parts.append(_score_part(inst, [(start, length, strike, None) for start, length in mine], bars, meter_obj, None))
+  return voices(*parts)
+
+
 def accent_mask(base, mask, mask_channel=None, accent=112, normal=72):
   """Modulate one rhythm with another: accent `base`'s hits wherever `mask` hits. Beat-as-data Phase 3 —
   the first modulation primitive. Rhythm-data in, rhythm-data out (feed the result to rhythm_data_to_stream).
