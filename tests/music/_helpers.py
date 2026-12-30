@@ -72,3 +72,16 @@ def music_theory_note(rel):
 def music_core_note(rel):
     """Path of a music-core note, where the percussion_lab sections live (the override $FORGE_MUSIC_CORE_VAULT_PATH, then the fixture copy), or None when neither has it."""
     return _note_in("music-core", "FORGE_MUSIC_CORE_VAULT_PATH", rel)
+
+
+def every_bar_signed(score):
+  """2026-12-30-1334: a beat of several bars names its time once, in the first bar of each staff; until then it stood in every bar. This puts it back into the other bars
+  (in place; the score is returned), so digests frozen before 1334 still prove, byte for byte, that nothing but those signs changed."""
+  from music21 import meter, stream
+  for part in score.parts:
+    measures = list(part.getElementsByClass(stream.Measure))
+    first = measures[0].getElementsByClass(meter.TimeSignature)[0]
+    for measure in measures[1:]:
+      assert not measure.getElementsByClass(meter.TimeSignature), "a later bar names the time again"
+      measure.insert(0, meter.TimeSignature(first.ratioString))
+  return score

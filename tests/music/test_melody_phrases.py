@@ -18,6 +18,7 @@ from music21 import clef, meter, tempo
 
 from forge.core.serialization import serialize_result
 from forge.music import lib
+from tests.music._helpers import every_bar_signed
 
 # Bars 1 to 10 of the Prelude of Bach's Cello Suite No. 1 (BWV 1007), the cello line of scores/prelude_bwv1007_trimmed.md in the scratch vault bwv1007-mock: sixteen sixteenths a bar.
 PRELUDE = [
@@ -339,4 +340,4 @@ P3_DIGESTS = {
 
 @pytest.mark.parametrize("name", sorted(P3_DIGESTS))
 def test_rhythm_output_is_byte_for_byte_what_it_was(name):
-  assert _digest(_p3_cases()[name]) == P3_DIGESTS[name]
+  assert _digest(every_bar_signed(_p3_cases()[name])) == P3_DIGESTS[name]     # 1334: the repeated time signs put back

@@ -19,7 +19,7 @@ import pytest
 from forge.core.serialization import serialize_result
 from forge.music import lib
 from tests.music import m5_corpus as mc
-from tests.music._helpers import fixture_vaults
+from tests.music._helpers import every_bar_signed, fixture_vaults
 
 INDEX = json.loads((mc.kc.FIXTURES / "m5_frozen" / "index.json").read_text())
 
@@ -62,7 +62,7 @@ def test_the_frozen_baseline_is_the_pre_change_engine_and_covers_the_corpus():
 def test_equal_tempo_bars_and_default_extend_are_byte_identical_to_the_pre_change_engine(cid):
   name, style, bars = cid.split("/")
   built = lib.extend_rhythm(mc.seeds()[name], bars=int(bars), style=style)
-  got = {"extend_json": mc._sha(json.dumps(built, sort_keys=True)), **mc.digests_for_payload(ser(lib.rhythm_bars_to_stream(built), cid))}
+  got = {"extend_json": mc._sha(json.dumps(built, sort_keys=True)), **mc.digests_for_payload(ser(every_bar_signed(lib.rhythm_bars_to_stream(built)), cid))}     # 1334: the repeated time signs put back
   assert got == INDEX["cases"][cid]
 
 
@@ -74,7 +74,7 @@ def test_an_explicit_zero_is_the_default(cid):
 
 def test_the_three_music_theory_rhythm_extended_notes_produce_the_same_scores():
   # 2026-12-24 (drain 1260): from the fixture copy; the four notes it runs have the same bytes there as at INDEX["music_theory_head"], where the digests were frozen
-  assert mc.note_digests(os.path.join(fixture_vaults(), "music-theory"), ser) == INDEX["notes"]
+  assert mc.note_digests(os.path.join(fixture_vaults(), "music-theory"), lambda score, title: ser(every_bar_signed(score), title)) == INDEX["notes"]     # 1334: the repeated time signs put back
 
 
 # ---- Phase A: rhythm_bars_to_stream carries a tempo per bar --------------------------------------------------------------------------------------------------------------

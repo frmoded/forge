@@ -4604,7 +4604,7 @@ def double_up_bars(bars, first, last, row=None, grid=16):
 def rhythm_bars_to_stream(bars):
   """Turn a LIST of rhythm-data dicts (one per bar, e.g. extend_rhythm's result) into one Score: each bar goes
   through rhythm_data_to_stream and the bars are joined end to end with sequence_list — no second hit-placement or
-  sequencing mechanism. A list of one bar is fine.
+  sequencing mechanism. A list of one bar is fine. The time signature stands once on each staff, in its first bar.
 
   Every bar must agree with bar 0 on time_signature, steps and group_size, else ValueError naming the first
   mismatch. tempo_bpm MAY differ from bar to bar (a ritardando, e.g. extend_rhythm's tempo_change_pct): each
@@ -4653,7 +4653,11 @@ def rhythm_bars_to_stream(bars):
       streams.append(rhythm_data_to_stream(padded))
     except ValueError as e:
       raise ValueError(f"rhythm_bars_to_stream: bar {i}: {e}") from None
-  return sequence_list(sections=streams)
+  score = sequence_list(sections=streams)
+  for part in score.parts:                          # 2026-12-30-1334: every bar has the time of bar 0 (checked above), so a staff names it once, in its first bar
+    for measure in list(part.getElementsByClass(stream.Measure))[1:]:
+      measure.removeByClass(meter.TimeSignature)
+  return score
 
 
 def _combine_tracks_prepare(tracks, fn):
