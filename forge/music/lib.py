@@ -3684,11 +3684,11 @@ def chord_lane_to_stream(data, drums=None, n=1):
 
   piano = stream.Part()
   piano.append([instrument.Piano(), tempo.MetronomeMark(number=bpm), meter_obj])
-  for _ in range(n):
+  for lap in range(n):
     line = chord_stream(chords=chords, tempo=bpm, durations=lengths)
     line.removeByClass(tempo.MetronomeMark)
     for measure in _in_bars(line, meter_obj, bars * bar_ql):
-      measure.removeByClass(meter.TimeSignature)
+      measure.removeByClass([meter.TimeSignature, clef.Clef] if lap else meter.TimeSignature)          # music21 writes a clef each time; the staff has one
       piano.append(measure)
   measures = list(piano.getElementsByClass(stream.Measure))
   for number, measure in enumerate(measures, 1):
