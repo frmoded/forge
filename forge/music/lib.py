@@ -3831,8 +3831,8 @@ def _score_line(entries, measures, grid):
     rest(i, grid[i][1])
 
 
-def _score_part(inst, entries, grid, pitched=True, bpm=None, clef_obj=None, second=()):
-  """One staff in full measures: a line of music (_score_line), and a second voice in the bars where it has a note. pitched: with the key signatures."""
+def _score_part(inst, entries, grid, pitched=True, bpm=None, clef_obj=None, second=(), turns=()):
+  """One staff in full measures: a line of music (_score_line), and a second voice in the bars where it has a note. pitched: with the key signatures. turns: [(bar, the name of the clef that begins there)]."""
   measures = [stream.Measure(number=i + 1) for i in range(len(grid))]
   both = {i for start, length, _, _ in second for i, bar in enumerate(grid) if start < bar[0] + bar[1] and start + length > bar[0]}
   lines = [[stream.Voice(id=str(v)) if i in both else m for i, m in enumerate(measures)] for v in (1, 2)] if both else [measures]
@@ -3844,6 +3844,9 @@ def _score_part(inst, entries, grid, pitched=True, bpm=None, clef_obj=None, seco
         measures[i].insert(0, line[i])
   if clef_obj is not None:
     measures[0].insert(0, clef_obj)
+  for bar, name in turns:
+    if bar <= len(measures):
+      measures[bar - 1].insert(0, _SCORE_CLEFS[name]())
   for measure, (_, _, new_meter, new_key) in zip(measures, grid):
     if new_key is not None and pitched:
       measure.insert(0, copy.deepcopy(new_key))
@@ -3873,7 +3876,8 @@ def score_to_stream(data):
                 other from the start, whatever stands between them in the list. Four staves at the most, two voices on each
     clef        (optional) "treble" (none said), "bass", "alto" or "tenor", or a list of them, one a staff from the top
     changes     (optional, 2026-12-29-1320d) another key or time from a bar on: [{"bar": 3, "key": "D major", "time": {"n": 3, "d": 4}}], one of
-                the two or both; bars count from 1, bar 2 at the least, in order
+                the two or both; bars count from 1, bar 2 at the least, in order. Also "clef" (2026-12-29-1322b): another clef from that bar
+                on, the first staff's name or a list, one a staff from the top, None where nothing changes; it changes no sound
     dyn, hairpin, slur   (optional, 1320d) on an entry of notes, the first two on a drum entry too: "dyn": "pp" to "ff", how loud its staff is from there on;
                 "hairpin": "<" or ">", on every entry under it; "slur": true, on every note but the last one under it
     chords      (optional) [{"chord": "Gb", "beats": 4}, {"rest": true, "beats": 2}]: triads over the notes, a beat is a quarter note
@@ -3891,11 +3895,16 @@ def score_to_stream(data):
   if isinstance(bpm, bool) or not isinstance(bpm, (int, float)) or not 0 < bpm < float("inf"):
     raise ValueError(f"{fn}: tempo_bpm must be a positive number, got {bpm!r}")
   meter_obj, key_obj = _score_meter(data.get("time")), _score_key(data.get("key"))
-  changes = {}
+  changes, turns = {}, []          # turns: [(bar, its clefs, one a staff or None)]
   for i, item in enumerate(_score_list(data["changes"], "changes") if data.get("changes") else [], 1):
-    if type(item.get("bar")) is not int or item["bar"] <= max(changes, default=1) or (item.get("key") is None and item.get("time") is None):
-      raise ValueError(f"{fn}: change {i} must say its bar, 2 at the least and one after the other, and a key or a time, got {item!r}")
+    if type(item.get("bar")) is not int or item["bar"] <= max(changes, default=1) or all(item.get(k) is None for k in ("key", "time", "clef")):
+      raise ValueError(f"{fn}: change {i} must say its bar, 2 at the least and one after the other, and a key, a time or a clef, got {item!r}")
     changes[item["bar"]] = (None if item.get("time") is None else _score_meter(item["time"]), None if item.get("key") is None else _score_key(item["key"]))
+    if item.get("clef") is not None:
+      names = [item["clef"]] if isinstance(item["clef"], str) else item["clef"]
+      if not isinstance(names, (list, tuple)) or not any(names) or any(n is not None and (not isinstance(n, str) or n not in _SCORE_CLEFS) for n in names):
+        raise ValueError(f"{fn}: change {i}: clef must be treble, bass, alto or tenor, or a list of them, one a staff (None: as before), got {item['clef']!r}")
+      turns.append((item["bar"], names))
 
   clefs = data.get("clef", [])
   clefs = [clefs] if isinstance(clefs, str) else clefs
@@ -3989,8 +3998,11 @@ def score_to_stream(data):
   levels["drums"] = _score_loudness([strokes])
 
   count = max(staff for staff, _ in rows)
+  if any(len(names) > count for _, names in turns):
+    raise ValueError(f"{fn}: a change has a clef for a staff that is not there: the score has {count}")
   clefs = [clefs[i] if i < len(clefs) else "bass" if i == 1 else "treble" for i in range(count)]
-  parts = [_score_part(instrument.Piano(), tunes.get((i + 1, 1), []), grid, True, None if i else bpm, _SCORE_CLEFS[c](), tunes.get((i + 1, 2), [])) for i, c in enumerate(clefs)]
+  parts = [_score_part(instrument.Piano(), tunes.get((i + 1, 1), []), grid, True, None if i else bpm, _SCORE_CLEFS[c](), tunes.get((i + 1, 2), []),
+                       [(bar, names[i]) for bar, names in turns if i < len(names) and names[i]]) for i, c in enumerate(clefs)]
   for row in rows.values():
     for *_, number, item in row:
       if item.get("dyn"):
