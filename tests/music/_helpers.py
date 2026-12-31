@@ -75,7 +75,7 @@ def music_core_note(rel):
 
 
 def every_bar_signed(score):
-  """2026-12-30-1334: a beat of several bars names its time once, in the first bar of each staff; until then it stood in every bar. This puts it back into the other bars
+  """2026-12-30-1334: a beat of several bars names its time once, in the first bar of each staff; until then it stood in every bar (1344: the same for sequence(), repeat() and sequence_list()). This puts it back into the other bars
   (in place; the score is returned), so digests frozen before 1334 still prove, byte for byte, that nothing but those signs changed."""
   from music21 import meter, stream
   for part in score.parts:

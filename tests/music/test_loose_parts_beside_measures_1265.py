@@ -81,7 +81,7 @@ def test_the_meter_is_the_loose_parts_own_before_a_neighbours():
 
 def test_a_stave_that_rests_through_a_change_of_meter_names_the_new_one():
   score = lib.sequence_list([waltz_kick(), chords([3]), kick(2), waltz_kick()])
-  assert [[b.timeSignature.ratioString if b.timeSignature else None for b in p.getElementsByClass(music21.stream.Measure)] for p in score.parts] == [["3/4", None, "4/4", None, "3/4"], ["3/4", "3/4", "4/4", None, "3/4"]]
+  assert [[b.timeSignature.ratioString if b.timeSignature else None for b in p.getElementsByClass(music21.stream.Measure)] for p in score.parts] == [["3/4", None, "4/4", None, "3/4"]] * 2          # 2026-12-31-1344 (deliberate): the second stave named 3/4 again in bar 2
   assert staves(serialize_result(score)["multi_staff_content"]) == [[3, 3, 4, 4, 3], [3, 3, 4, 4, 3]]
 
 

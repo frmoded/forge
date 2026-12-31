@@ -279,6 +279,17 @@ def _instrument_key(part: stream.Part) -> str:
   return base
 
 
+def _name_time_once(part):
+  """2026-12-31-1344: a stave names its time in its first bar and again only where it really changes: a sign that says what the one before it says goes (in place)."""
+  before = None
+  for holder in list(part.getElementsByClass(stream.Measure)) or [part]:
+    for sign in list(holder.getElementsByClass(meter.TimeSignature)):
+      says = (sign.ratioString, sign.symbol, str(sign.displaySequence), str(sign.beamSequence))          # 4/4 and C, 8/8 and 3+3+2/8 are not the same sign
+      if says == before:
+        holder.remove(sign)
+      before = says
+
+
 def sequence(*streams: StreamLike) -> stream.Score:
   """Concatenate streams in time and return a Score.
 
@@ -288,7 +299,8 @@ def sequence(*streams: StreamLike) -> stream.Score:
   different instrument (or no part at all) are filled with rest measures
   matching the input's bar count and time signature.
 
-  Measures are renumbered sequentially in each output stave.
+  Measures are renumbered sequentially in each output stave. A stave names its
+  time signature once, and again only where it changes.
 
   Concretely: a song that sequences vocal choruses [harm-Piano, vocal-
   Vocalist] with an instrumental chorus [harm-Piano, solo-ElectricGuitar]
@@ -440,6 +452,7 @@ def sequence(*streams: StreamLike) -> stream.Score:
             combined.append(m)
             next_measure_number += 1
 
+      _name_time_once(combined)
       score.insert(0, combined)
   return score
 
@@ -4653,11 +4666,7 @@ def rhythm_bars_to_stream(bars):
       streams.append(rhythm_data_to_stream(padded))
     except ValueError as e:
       raise ValueError(f"rhythm_bars_to_stream: bar {i}: {e}") from None
-  score = sequence_list(sections=streams)
-  for part in score.parts:                          # 2026-12-30-1334: every bar has the time of bar 0 (checked above), so a staff names it once, in its first bar
-    for measure in list(part.getElementsByClass(stream.Measure))[1:]:
-      measure.removeByClass(meter.TimeSignature)
-  return score
+  return sequence_list(sections=streams)
 
 
 def _combine_tracks_prepare(tracks, fn):

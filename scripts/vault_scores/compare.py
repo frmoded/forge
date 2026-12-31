@@ -15,7 +15,7 @@ def once(before):                     # the rule: a staff keeps a sign only wher
         out.append(p)
     return out
 for k in sorted(a):
-    v,kind=k.split('/')[0],k.split('#')[1]; kind='bar' if kind=='bar' else 'note' if kind=='note' else 'bar repeated or extended'
+    v,kind=k.split('/')[0],k.split('#')[1]; kind='bar' if kind=='bar' else 'note' if kind=='note' else 'note repeated or joined' if kind.startswith('note-') else 'bar repeated or extended'
     if kind=='note' and k.split('/')[1] in('phrases','compositions','arrangements','bars'): kind={'phrases':'phrase','compositions':'composition','arrangements':'arrangement','bars':'bar'}[k.split('/')[1]]
     x,y=a[k],b[k]
     if 'error' in x or 'error' in y:
@@ -33,7 +33,7 @@ for k in sorted(a):
             if y[f][1]!=once(x[f][1]): bad.append((k,f,'a sign other than a repeated one went'))
         if 'multi' in f: T[v]['signs before']+=n(x[f][1]); T[v]['signs after']+=n(y[f][1])
     T[v]['changed']+=changed
-cols=['scores','bar','phrase','composition','arrangement','note','bar repeated or extended','changed','MIDI files','signs before','signs after','no score in either']; tot=Counter()
+cols=['scores','bar','phrase','composition','arrangement','note','bar repeated or extended','note repeated or joined','changed','MIDI files','signs before','signs after','no score in either']; tot=Counter()
 print('| vault | '+' | '.join(cols)+' |')
 for v in T: print('|',v,'|',' | '.join(str(T[v][c]) for c in cols),'|'); tot.update(T[v])
 print('| all |',' | '.join(str(tot[c]) for c in cols),'|'); print('differences:',len(bad)); [print(' ',*map(str,i)) for i in bad[:20]]

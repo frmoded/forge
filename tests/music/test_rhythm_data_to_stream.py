@@ -5,6 +5,8 @@ from music21 import note, tempo, meter
 
 from forge.music import lib
 
+from ._helpers import every_bar_signed
+
 
 def _data(**over):
   d = {
@@ -517,7 +519,7 @@ def test_all_boolean_output_bytes_are_pinned_after_the_deliberate_notation_chang
   multiplex = lib.voices_list(sections=[rock_s, synco_s])
   assert h(_midi_bytes(multiplex)) == "4bf2f5745c32e107"
   assert h(_musicxml_normalised(multiplex)) == "e64f5f48e8f75f87"
-  seq = lib.sequence_list(sections=[lib.rhythm_data_to_stream(_rock()), lib.rhythm_data_to_stream(_synco())])
+  seq = every_bar_signed(lib.sequence_list(sections=[lib.rhythm_data_to_stream(_rock()), lib.rhythm_data_to_stream(_synco())]))     # 1344: the repeated time sign put back
   assert h(_midi_bytes(seq)) == "87331f81457a26d2"
   assert h(_musicxml_normalised(seq)) == "2ceca07ee9b21869"
   assert h(_midi_bytes(lib.rhythm_data_to_stream(lib.accent_mask(_rock(), _synco())))) == "db87212aeafe0b30"
